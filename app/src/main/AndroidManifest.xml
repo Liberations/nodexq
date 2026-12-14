@@ -82,5 +82,10 @@
                 <data android:mimeType="text/html" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".WebViewActivity"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar.Fullscreen"
+            android:exported="false" />
     </application>
 </manifest>

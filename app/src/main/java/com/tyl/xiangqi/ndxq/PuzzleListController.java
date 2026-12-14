@@ -111,13 +111,22 @@ final class PuzzleListController {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(host.dp(16), host.dp(16), host.dp(16), host.dp(24));
 
-        // 顶部Header：返回 + 右上角帮助
+        // 顶部Header：返回 + 右上角在线皮卡鱼 + 帮助
         LinearLayout header = new LinearLayout(host);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView back = buttons.chip("‹ 返回");
         back.setOnClickListener(v -> actions.back());
         header.addView(back, new LinearLayout.LayoutParams(host.dp(64), host.dp(34)));
+
+        // 右上角：在线皮卡鱼
+        TextView pikafish = buttons.chip("在线皮卡鱼");
+        pikafish.setOnClickListener(v -> openPikafishWebView());
+        LinearLayout.LayoutParams pikafishLp = new LinearLayout.LayoutParams(host.dp(88), host.dp(34));
+        pikafishLp.rightMargin = host.dp(4);
+        pikafishLp.leftMargin = host.dp(4);
+        header.addView(pikafish, pikafishLp);
+
         // 右上角帮助按钮
         TextView help = buttons.chip("答题规则");
         help.setOnClickListener(v -> showHelpDialog());
@@ -252,7 +261,49 @@ final class PuzzleListController {
         refreshChips();
         updateProgressView();
         loadPage(true, null);
+
+        // 首次进入题库弹窗提示
+        if (reviewKeys == null) { // 仅普通模式提示
+            showFirstEntryDialogIfNeeded();
+        }
+
         return scroll;
+    }
+
+    private void showFirstEntryDialogIfNeeded() {
+        android.content.SharedPreferences prefs = host.getSharedPreferences(MainActivity.PREFS, android.content.Context.MODE_PRIVATE);
+        boolean shown = prefs.getBoolean("puzzle_first_entry_shown", false);
+        if (shown) return;
+
+        prefs.edit().putBoolean("puzzle_first_entry_shown", true).apply();
+
+        android.text.SpannableString msg = new android.text.SpannableString(
+                "本题库内容来自于官方皮卡鱼网页，想要获得完美体验请访问官网 https://www.xiangqiai.com");
+        int start = msg.length() - "https://www.xiangqiai.com".length();
+        msg.setSpan(new android.text.style.ClickableSpan() {
+            @Override
+            public void onClick(android.view.View widget) {
+                openPikafishWebView();
+            }
+            @Override
+            public void updateDrawState(android.text.TextPaint ds) {
+                ds.setColor(0xFF1A73E8); // 蓝色
+                ds.setUnderlineText(true);
+            }
+        }, start, msg.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(host)
+                .setTitle("温馨提示")
+                .setMessage(msg)
+                .setPositiveButton("知道了", null)
+                .setNegativeButton("去官网", (d, w) -> openPikafishWebView())
+                .show();
+
+        // 让 TextView 支持链接点击
+        host.handler.post(() -> {
+            android.widget.TextView msgView = dialog.findViewById(android.R.id.message);
+            if (msgView != null) msgView.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        });
     }
 
     private void refreshChips() {
@@ -352,6 +403,13 @@ final class PuzzleListController {
                         "每日一题首次通关额外 +500")
                 .setPositiveButton("知道了", null)
                 .show();
+    }
+
+    private void openPikafishWebView() {
+        android.content.Intent intent = new android.content.Intent(host, WebViewActivity.class);
+        intent.putExtra(WebViewActivity.EXTRA_URL, "https://www.xiangqiai.com");
+        intent.putExtra(WebViewActivity.EXTRA_TITLE, "在线皮卡鱼");
+        host.startActivity(intent);
     }
 
     private void loadFirstPuzzle() {
