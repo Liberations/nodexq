@@ -90,6 +90,9 @@ final class LauncherController {
         Button evaluation = launcherButton(activity, "评测模式");
         root.addView(evaluation, launcherEntryLp(activity, 54, 0));
         evaluation.setOnClickListener(v -> activity.showEvaluationLauncher());
+        Button puzzle = launcherButton(activity, "题库训练");
+        root.addView(puzzle, launcherEntryLp(activity, 50, 10));
+        puzzle.setOnClickListener(v -> activity.showPuzzleHome());
         Button custom = launcherButton(activity, "自选难度");
         root.addView(custom, launcherEntryLp(activity, 54, 10));
         custom.setOnClickListener(v -> activity.showCustomDifficultyLauncher());

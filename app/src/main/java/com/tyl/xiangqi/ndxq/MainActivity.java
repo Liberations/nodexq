@@ -219,6 +219,7 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
     ScrollView gamePageScroll;
     TextView manualTab;
     TextView engineTab;
+    TextView cloudTab;
     TextView situationTab;
     TextView topPlayerLabel;
     TextView bottomPlayerLabel;
@@ -298,8 +299,10 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
     private SoundPool moveSoundPool;
     private int moveSoundId;
     private int checkSoundId;
+    private int successSoundId;
     private boolean moveSoundLoaded;
     private boolean checkSoundLoaded;
+    private boolean successSoundLoaded;
     boolean soundEnabled = true;
 
     PikafishEngine gameEngine;
@@ -417,6 +420,8 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
             new GameActionMenuController(this);
     final GameContentController gameContentController =
             new GameContentController(this);
+    final CloudLibraryController cloudLibraryController =
+            new CloudLibraryController(this);
     final SkinRuntimeController skinRuntimeController =
             new SkinRuntimeController(this);
     final TtsAnnouncer ttsAnnouncer = new TtsAnnouncer(this);
@@ -427,10 +432,260 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
     void showChessClock() {
         chessClockController.showClockScreen();
     }
-    final VoiceInputController voiceInputController = new VoiceInputController(this);
+
+    // ============ 残局闯关：入口与导航（完全离线，内置 assets/puzzle.db） ============
+
+    PuzzleLocalStore puzzleApi() {
+        if (puzzleApi == null) puzzleApi = new PuzzleLocalStore(this);
+        return puzzleApi;
+    }
+
+    void toastPuzzle(String message) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** 首页「残局闯关」入口。 */
+    void showPuzzleHome() {
+        stopAllEngineWork();
+        gameScreenVisible = false;
+        recentScreenVisible = false;
+        puzzleScreen = 1;
+        appRoot.removeAllViews();
+        ensurePuzzleEngine();
+        final PuzzleHomeController home = new PuzzleHomeController(this,
+                new PuzzleHomeController.Actions() {
+                    @Override public void openDaily(PuzzleModels.Puzzle p) {
+                        puzzleScoringMode = false;   // 每日一题不计常规解题分
+                        puzzleDailyMode = true;      // 通关有每日奖励 +500
+                        openPuzzleDetail(p.key, "", 0);
+                    }
+                    @Override public void openAll() {
+                        openPuzzleCategory(null, -1);
+                    }
+                    @Override public void openReview() {
+                        openReviewScreen();
+                    }
+                    @Override public void openCategory(PuzzleModels.Category c, int tabKind) {
+                        openPuzzleCategory(c, tabKind);
+                    }
+                    @Override public void back() { showLauncherScreen(); }
+                });
+        appRoot.addView(home.build(), new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        home.setReviewCount(puzzleProgress().reviewCount());
+        puzzleApi().getCatalog(new PuzzleLocalStore.Callback<PuzzleModels.Catalog>() {
+            @Override public void onSuccess(PuzzleModels.Catalog data) {
+                puzzleCatalog = data;
+                home.setCatalog(data);
+            }
+            @Override public void onError(String message) { toastPuzzle("分类加载失败：" + message); }
+        });
+        puzzleApi().getDaily(new PuzzleLocalStore.Callback<PuzzleModels.Puzzle>() {
+            @Override public void onSuccess(PuzzleModels.Puzzle data) { home.setDaily(data); }
+            @Override public void onError(String message) { home.setDaily(null); }
+        });
+    }
+
+    /** 我的错题：用过提示或未满星的题。 */
+    private void openReviewScreen() {
+        List<String> keys = puzzleProgress().reviewKeys();
+        if (keys.isEmpty()) {
+            toastPuzzle("暂无错题（用过提示或未满星的题会出现在这里）");
+            return;
+        }
+        // 预校验：过滤掉数据库中不存在的 key，避免进入列表后显示空白
+        final List<String> validKeys = puzzleApi().filterValidKeys(keys);
+        if (validKeys.isEmpty()) {
+            toastPuzzle("暂无有效复习题（进度记录中的题目在当前题库中不存在）");
+            return;
+        }
+        puzzleScreen = 2;
+        puzzleCategory = null;
+        puzzleTabKind = -1;
+        puzzleReviewKeys = validKeys;
+        puzzleScoringMode = false;
+        puzzleDailyMode = false;
+        appRoot.removeAllViews();
+        puzzleListController = new PuzzleListController(MainActivity.this, puzzleProgress(),
+                new PuzzleListController.Actions() {
+                    @Override public void openPuzzle(PuzzleModels.Puzzle p, String query, int pos) {
+                        openPuzzleDetail(p.key, query, pos);
+                    }
+                    @Override public void back() { showPuzzleHome(); }
+                });
+        puzzleListController.setReviewMode("我的错题", validKeys);
+        appRoot.addView(puzzleListController.build(), new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void openPuzzleCategory(PuzzleModels.Category c, int tabKind) {
+        puzzleReviewKeys = null;   // 离开复习模式
+        // 解题分只认「全部题目」入口（无任何分类筛选时）
+        puzzleScoringMode = (c == null && tabKind == -1);
+        puzzleDailyMode = false;
+        puzzleScreen = 2;
+        puzzleCategory = c;
+        puzzleTabKind = tabKind;
+        appRoot.removeAllViews();
+        puzzleListController = new PuzzleListController(this, puzzleProgress(),
+                new PuzzleListController.Actions() {
+                    @Override public void openPuzzle(PuzzleModels.Puzzle p, String query, int pos) {
+                        openPuzzleDetail(p.key, query, pos);
+                    }
+                    @Override public void back() { showPuzzleHome(); }
+                });
+        puzzleListController.setContext(c, tabKind);
+        appRoot.addView(puzzleListController.build(), new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void openPuzzleDetail(final String key, final String query, final int pos) {
+        puzzleApi().getPuzzle(key, new PuzzleLocalStore.Callback<PuzzleModels.PuzzleDetail>() {
+            @Override public void onSuccess(PuzzleModels.PuzzleDetail data) {
+                // 保存列表页恢复状态（全局索引）
+                if (puzzleListController != null) {
+                    puzzleListController.saveResumeState(pos);
+                }
+                showPuzzlePlay(data, query, pos);
+            }
+            @Override public void onError(String message) { toastPuzzle("题目加载失败：" + message); }
+        });
+    }
+
+    private void showPuzzlePlay(PuzzleModels.PuzzleDetail detail, String query, int pos) {
+        puzzleScreen = 3;
+        puzzleDetail = detail;
+        puzzleListQuery = query;
+        puzzleListPosition = pos;
+        appRoot.removeAllViews();
+        ensurePuzzleEngine();
+        final PuzzlePlayController play = new PuzzlePlayController(this, puzzleProgress(),
+                puzzleScoringMode, puzzleDailyMode,
+                new PuzzlePlayController.Actions() {
+                    @Override public void nextPuzzle(String q, int position) {
+                        // 复习模式：下一题直接走本地复习队列，不查服务端相邻题
+                        if (q != null && q.startsWith("review")) {
+                            List<String> keys = puzzleReviewKeys;
+                            if (keys == null || position + 1 >= keys.size()) {
+                                toastPuzzle("复习完成！");
+                                return;
+                            }
+                            openPuzzleDetail(keys.get(position + 1), q, position + 1);
+                            return;
+                        }
+                        puzzleApi().getAdjacent("key=" + enc(keyOfDetail()) + "&dir=next&" + stripQuery(q),
+                                new PuzzleLocalStore.Callback<String>() {
+                                    @Override public void onSuccess(String nextKey) {
+                                        if (nextKey == null || nextKey.length() == 0) {
+                                            toastPuzzle("已经是最后一题");
+                                            return;
+                                        }
+                                        openPuzzleDetail(nextKey, q, position + 1);
+                                    }
+                                    @Override public void onError(String message) { toastPuzzle(message); }
+                                });
+                    }
+                    @Override public void back() {
+                        if (puzzleScreen == 3) {
+                            puzzleScreen = 2;
+                            appRoot.removeAllViews();
+                            // 恢复列表页状态（保留筛选/分页/位置）
+                            if (puzzleListController != null) {
+                                appRoot.addView(puzzleListController.build(), new android.widget.FrameLayout.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+                                // 恢复不需要额外调用，build() 内部会根据保存的状态渲染
+                            } else {
+                                // 兜底：重新创建列表页
+                                openPuzzleCategory(puzzleCategory, puzzleTabKind);
+                            }
+                        }
+                    }
+                });
+        play.setContext(detail, query, pos);
+        appRoot.addView(play.build(), new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private String keyOfDetail() {
+        return puzzleDetail == null ? "" : puzzleDetail.key;
+    }
+
+    private static String enc(String s) {
+        try { return java.net.URLEncoder.encode(s, "UTF-8"); }
+        catch (Exception e) { return s; }
+    }
+
+    private static String stripQuery(String q) {
+        if (q == null) return "";
+        return q.startsWith("?") ? q.substring(1) : q;
+    }
+
+    PuzzleProgressStore puzzleProgress() {
+        if (puzzleProgress == null) puzzleProgress = new PuzzleProgressStore(this);
+        return puzzleProgress;
+    }
+
+    // ============ 残局引擎：131 / 4线程 / Hash256 / 2000ms ============
+
+    private void ensurePuzzleEngine() {
+        if (puzzleEngine != null) return;
+        puzzleEngine = new PikafishEngine(this, false);
+        puzzleEngine.setVirtualEngineSlot("131");
+        puzzleEngine.clearSessionOptions();
+        puzzleEngine.setSessionOption("Threads", "4");
+        puzzleEngine.setSessionOption("Hash", "256");
+        puzzleEngine.setSessionOption("MultiPV", "1");
+        puzzleEngine.setSessionOption("UCI_ShowWDL", "true");
+    }
+
+    /** 供做题页做等价补判与提示：固定 2000ms 思考。 */
+    void requestPuzzleEngineBestMove(String fen, boolean redToMove,
+                                     PikafishEngine.Callback callback) {
+        ensurePuzzleEngine();
+        if (fen == null || fen.length() < 10) {
+            callback.onError("局面不合法");
+            return;
+        }
+        puzzleEngine.requestBestMove(fen, new java.util.ArrayList<String>(), 2000, callback);
+    }
+
+    /** 返回首页/离开残局模块时释放引擎与网络线程。 */
+    private void stopPuzzleEngines() {
+        puzzleScreen = 0;
+        if (puzzleEngine != null) {
+            puzzleEngine.stopQuietly();
+            puzzleEngine = null;
+        }
+    }
+
     private final SituationScoreController situationScoreController =
             new SituationScoreController(this);
-    int selectedGameTab; // 0=棋谱，1=引擎，2=局势图
+
+    // ============ 残局闯关模块（完全离线：assets/puzzle.db 内置题库） ============
+    private PuzzleLocalStore puzzleApi;
+    private PuzzleProgressStore puzzleProgress;
+    private PikafishEngine puzzleEngine;
+    /** 当前残局页面：0=无 1=题库首页 2=列表 3=做题。 */
+    private int puzzleScreen;
+    private PuzzleModels.Catalog puzzleCatalog;
+    private PuzzleModels.Category puzzleCategory;
+    private int puzzleTabKind;
+    private String puzzleListQuery;
+    private int puzzleListPosition;
+    private PuzzleModels.PuzzleDetail puzzleDetail;
+    private List<String> puzzleReviewKeys;   // 我的错题队列（未满星题）
+    private PuzzleListController puzzleListController; // 列表页控制器，用于保存/恢复进度
+    /** 解题分开关：只有「全部题目」入口进入的题目才计分。 */
+    boolean puzzleScoringMode;
+    /** 每日一题模式：通关额外 +500。 */
+    boolean puzzleDailyMode;
+    int selectedGameTab; // 0=引擎，1=云库，2=局势图，3=棋谱
+    boolean cloudLibraryEnabled = true; // 云库开关，默认开启
     int currentPly;
     volatile int operationGeneration;
     int drawGeneration;
@@ -569,16 +824,50 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build();
         moveSoundPool = new SoundPool.Builder()
-                .setMaxStreams(2)
+                .setMaxStreams(3)
                 .setAudioAttributes(attributes)
                 .build();
         moveSoundPool.setOnLoadCompleteListener((soundPool, sampleId, status) -> {
             if (status != 0) return;
             if (sampleId == moveSoundId) moveSoundLoaded = true;
             if (sampleId == checkSoundId) checkSoundLoaded = true;
+            if (sampleId == successSoundId) successSoundLoaded = true;
         });
         moveSoundId = moveSoundPool.load(this, R.raw.move, 1);
         checkSoundId = moveSoundPool.load(this, R.raw.check, 1);
+        successSoundId = loadAssetSound("success.mp3");
+    }
+
+    /**
+     * 从 assets 加载音效到 SoundPool。
+     *
+     * <p>SoundPool 只能加载文件路径或 fd，而 assets 中的音频无法直接定位，
+     * 因此先解包到 cacheDir 再 load。文件不存在或解包失败时返回 0（静默跳过）。</p>
+     */
+    private int loadAssetSound(String assetName) {
+        try {
+            java.io.File outFile = new java.io.File(getCacheDir(), assetName);
+            // 首次或资源更新时解包；已有文件且非空则复用，避免每次启动都写盘。
+            if (!outFile.exists() || outFile.length() == 0) {
+                try (java.io.InputStream in = getAssets().open(assetName);
+                     java.io.OutputStream out = new java.io.FileOutputStream(outFile)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                }
+            }
+            return moveSoundPool.load(outFile.getAbsolutePath(), 1);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 播放通关成功音效（题库闯关成功时调用；失败不播放）。 */
+    void playPuzzleSuccessSound() {
+        if (!soundEnabled || moveSoundPool == null) return;
+        if (successSoundLoaded && successSoundId != 0) {
+            moveSoundPool.play(successSoundId, 1f, 1f, 1, 0, 1f);
+        }
     }
 
     /** 当前棋盘已完成一步走子或向后导航后，根据新局面选择走子/将军音效。 */
@@ -657,7 +946,8 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
         showPlayerRating = true;
         pendingStoreFormat = clamp(sp.getInt("manual_store_format", STORE_FORMAT_XQF),
                 STORE_FORMAT_XQF, STORE_FORMAT_DHTML_UBB);
-        selectedGameTab = clamp(sp.getInt("selected_game_tab", 0), 0, 2);
+        selectedGameTab = clamp(sp.getInt("selected_game_tab", 0), 0, 3);
+        cloudLibraryEnabled = sp.getBoolean("cloud_library_enabled", true);
         boolean oldArrowEnabled = sp.getBoolean("show_engine_arrows", true);
         arrowStepCount = clamp(sp.getInt("engine_arrow_steps", oldArrowEnabled ? 2 : 0), 0, 4);
         showEngineArrows = arrowStepCount > 0;
@@ -675,7 +965,9 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
         }
         manualPlayLimit = PikafishEngine.SearchLimit.combined(
                 savedManualDepth, savedManualNodes, savedManualMs);
-        if (combinedManualEngineMode && selectedGameTab == 1) selectedGameTab = 0;
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)。
+        // 二合一模式下引擎 tab 被合并进棋谱，历史保存的 0 需归一到棋谱页。
+        if (combinedManualEngineMode && selectedGameTab == 0) selectedGameTab = 3;
     }
 
     void saveLauncherPreferences() {
@@ -702,6 +994,7 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
                 .putInt("manual_play_depth", manualPlayLimit.depth)
                 .putInt("manual_play_nodes", manualPlayLimit.nodes)
                 .putBoolean("manual_play_limit_configured", manualPlayLimitConfigured)
+                .putBoolean("cloud_library_enabled", cloudLibraryEnabled)
                 .apply();
     }
 
@@ -760,6 +1053,7 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
         evaluationLauncherVisible = false;
         customDifficultyLauncherVisible = false;
         customDifficultySession = false;
+        stopPuzzleEngines();
         stopAllEngineWork();
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         gameScreenVisible = false;
@@ -769,6 +1063,9 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
         correctionReturnToGame = false;
         clearFrozenAnalysisDisplay();
         gamePageScroll = null;
+        // 离开棋盘页即退出盲棋训练：否则从首页改走分析模式/对弈入口时，
+        // 会沿用上次残留的盲棋状态继续隐藏棋子。
+        exitBlindfoldMode();
         appRoot.removeAllViews();
 
         LauncherController.showHome(this);
@@ -1047,6 +1344,9 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
     }
 
     void handleLauncherAnalysisEntry() {
+        // 分析模式永远以明棋进入；规避从盲棋训练返回后残留的隐藏状态。
+        exitBlindfoldMode();
+        if (boardView != null) boardView.setPieceDisplayMode(ChessBoardView.PIECE_DISPLAY_VISIBLE);
         SavedSession saved = readSavedSession(true);
         if (saved != null) resumeSavedSession(saved);
         else startSelfAnalysisSession();
@@ -1058,23 +1358,15 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
      */
     void handleLauncherBlindfoldEntry() {
         blindfoldMode = true;
-        // 盲棋训练默认开启语音播报与语音走棋悬浮窗：看不见棋子时靠听记谱维持局面。
+        // 盲棋训练默认开启语音播报：看不见棋子时靠听记谱维持局面。
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean(TtsAnnouncer.PREF_ENABLED, true).apply();
         ttsAnnouncer.onPrefsChanged();
         SavedSession saved = readSavedSession(true);
         if (saved != null) resumeSavedSession(saved);
         else startSelfAnalysisSession();
-        // 棋盘页构建完成后开启语音悬浮窗：模型未就绪时不自动开启，
-        // 只提示一次放置路径（受“不再提示”控制），避免留下无引擎的面板。
-        handler.post(() -> {
-            if (!gameScreenVisible || voiceInputController.isFloatingBallEnabled()) return;
-            if (!voiceInputController.isModelAvailable()) {
-                voiceInputController.notifyModelMissingIfNeeded();
-                return;
-            }
-            voiceInputController.toggleFloatingBall();
-        });
+        // 棋盘页可能在恢复会话后才构建完成，这里再补一次隐藏态。
+        if (boardView != null) boardView.setPieceDisplayMode(ChessBoardView.PIECE_DISPLAY_HIDDEN);
     }
 
     /** 关闭盲棋隐藏：恢复棋盘全部棋子显示。 */
@@ -2087,13 +2379,6 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
                 && humanTurn && !engineThinking && !autoMoveInProgress
                 && !computerSideThinking);
         boardView.setInputEnabled(enabled);
-        if (enabled && !lastHumanTurnSignal) {
-            // 从“不可走”翻到“可走”的瞬间即轮到玩家：通知语音悬浮窗开始收音。
-            voiceInputController.notifyHumanTurn();
-        } else if (!enabled && lastHumanTurnSignal) {
-            // 玩家走完/电脑开始思考：抑制收音，防止落子音效与语音播报串进识别。
-            voiceInputController.notifyEngineTurnStart();
-        }
         lastHumanTurnSignal = enabled;
     }
 
@@ -2102,17 +2387,21 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
 
     void selectGameTab(int index) {
         if (boardView != null && boardView.isEditMode()) return;
-        if (combinedManualEngineMode && index == 1) index = 0;
-        selectedGameTab = clamp(index, 0, 2);
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)
+        // 二合一模式下引擎 tab 被合并进棋谱，索引 0 不再是有效页，落到棋谱。
+        if (combinedManualEngineMode && index == 0) index = 3;
+        selectedGameTab = clamp(index, 0, 3);
         saveLauncherPreferences();
         refreshGameTabs();
         updateGameContent();
     }
 
     void refreshGameTabs() {
-        styleTab(manualTab, selectedGameTab == 0);
-        if (engineTab != null) styleTab(engineTab, selectedGameTab == 1);
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)
+        styleTab(engineTab, selectedGameTab == 0);
+        styleTab(cloudTab, selectedGameTab == 1);
         styleTab(situationTab, selectedGameTab == 2);
+        styleTab(manualTab, selectedGameTab == 3);
     }
 
     void updateGameContent() {
@@ -3882,6 +4171,31 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
 
     @Override
     public void onBackPressed() {
+        if (puzzleScreen == 3) {
+            puzzleScreen = 2;
+            appRoot.removeAllViews();
+            // 恢复列表页状态（保留筛选/分页/位置）
+            if (puzzleListController != null) {
+                appRoot.addView(puzzleListController.build(), new android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+            } else {
+                // 兜底：重新创建列表页
+                openPuzzleCategory(puzzleCategory, puzzleTabKind);
+            }
+            return;
+        }
+        if (puzzleScreen == 2) {
+            puzzleListController = null; // 离开列表页，清除控制器引用
+            showPuzzleHome();
+            return;
+        }
+        if (puzzleScreen == 1) {
+            stopPuzzleEngines();
+            puzzleListController = null;
+            showLauncherScreen();
+            return;
+        }
         if (pushModeActive) {
             exitPushMode(pushReturnReversed, pushResumeAnalysis);
             return;
@@ -3955,10 +4269,6 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == VoiceInputController.REQ_RECORD_AUDIO) {
-            voiceInputController.onRequestPermissionsResult(requestCode, permissions, grantResults);
-            return;
-        }
         if (requestCode != REQ_NODE_STORAGE_ACCESS) return;
         boolean ready = ensureNodeStorageReady(false);
         if (ready) requestGlobalBackgroundRefresh();
@@ -3976,7 +4286,6 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
 
     @Override
     protected void onPause() {
-        voiceInputController.pauseBallSession();
         if (gameScreenVisible && !gameOver && !completedDuelGame) {
             persistCurrentSession(true);
         }
@@ -4000,13 +4309,14 @@ public final class MainActivity extends Activity implements ChessBoardView.Liste
         if (drawEngine != null) drawEngine.stop();
         if (rescoreEngine != null) rescoreEngine.stop();
         if (situationEngine != null) situationEngine.stop();
+        if (puzzleEngine != null) { puzzleEngine.stopQuietly(); puzzleEngine = null; }
+        if (puzzleApi != null) { puzzleApi.shutdown(); puzzleApi = null; }
         if (openingBook != null) openingBook.close();
         if (moveSoundPool != null) {
             moveSoundPool.release();
             moveSoundPool = null;
         }
         if (ttsAnnouncer != null) ttsAnnouncer.shutdown();
-        if (voiceInputController != null) voiceInputController.shutdown();
         super.onDestroy();
     }
 

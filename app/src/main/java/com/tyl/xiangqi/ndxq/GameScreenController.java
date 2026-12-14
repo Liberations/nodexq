@@ -96,22 +96,29 @@ final class GameScreenController {
         tabs.setPadding(host.dp(8), host.dp(4), host.dp(8), host.dp(4));
         tabs.setBackgroundColor(host.globalSurfaceFillColor());
         tabRow = tabs;
-        if (host.combinedManualEngineMode && host.selectedGameTab == 1) host.selectedGameTab = 0;
-        host.manualTab = host.tabText(host.combinedManualEngineMode ? "棋谱+引擎" : "棋谱");
-        host.engineTab = host.combinedManualEngineMode ? null : host.tabText("引擎");
+        if (host.combinedManualEngineMode && host.selectedGameTab == 0) host.selectedGameTab = 3;
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)
+        host.engineTab = host.tabText("引擎");
+        host.cloudTab = host.tabText("云库");
         host.situationTab = host.tabText("局势图");
-        tabs.addView(host.manualTab, new LinearLayout.LayoutParams(0, host.dp(30), 1f));
-        if (host.engineTab != null) {
+        host.manualTab = host.tabText(host.combinedManualEngineMode ? "棋谱+引擎" : "棋谱");
+        // 二合一模式下不添加独立引擎 tab（引擎内容已并入棋谱页）。
+        if (!host.combinedManualEngineMode) {
             tabs.addView(host.engineTab, new LinearLayout.LayoutParams(0, host.dp(30), 1f));
+        } else {
+            host.engineTab = null;
         }
+        tabs.addView(host.cloudTab, new LinearLayout.LayoutParams(0, host.dp(30), 1f));
         tabs.addView(host.situationTab, new LinearLayout.LayoutParams(0, host.dp(30), 1f));
+        tabs.addView(host.manualTab, new LinearLayout.LayoutParams(0, host.dp(30), 1f));
         root.addView(tabs, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, host.dp(36)));
         host.editModeTabs = tabs;
         if (host.evaluationMode && !host.completedDuelGame) tabs.setVisibility(View.GONE);
-        host.manualTab.setOnClickListener(v -> host.selectGameTab(0));
-        if (host.engineTab != null) host.engineTab.setOnClickListener(v -> host.selectGameTab(1));
+        if (host.engineTab != null) host.engineTab.setOnClickListener(v -> host.selectGameTab(0));
+        host.cloudTab.setOnClickListener(v -> host.selectGameTab(1));
         host.situationTab.setOnClickListener(v -> host.selectGameTab(2));
+        host.manualTab.setOnClickListener(v -> host.selectGameTab(3));
 
         host.gameContentHost = new LinearLayout(host);
         host.gameContentHost.setOrientation(LinearLayout.VERTICAL);
@@ -158,21 +165,25 @@ final class GameScreenController {
     void applyCombinedModeLayout() {
         if (!host.gameScreenVisible || tabRow == null || host.manualTab == null) return;
         if (host.combinedManualEngineMode) {
-            if (host.selectedGameTab == 1) host.selectedGameTab = 0;
+            // 合并模式：移除独立的引擎 tab（引擎内容并入棋谱页），保留云库/局势图/棋谱。
+            if (host.selectedGameTab == 0) host.selectedGameTab = 3; // 引擎页并入棋谱页
             host.manualTab.setText("棋谱+引擎");
             if (host.engineTab != null) {
                 tabRow.removeView(host.engineTab);
                 host.engineTab = null;
             }
         } else {
+            // 非合并模式：恢复引擎 tab。
+            if (host.selectedGameTab == 3 && !host.combinedManualEngineMode) {
+                // 合并期间停留在棋谱页，恢复后仍留在棋谱页，无需切走。
+            }
             host.manualTab.setText("棋谱");
             if (host.engineTab == null) {
                 TextView engineTab = host.tabText("引擎");
-                engineTab.setOnClickListener(v -> host.selectGameTab(1));
+                engineTab.setOnClickListener(v -> host.selectGameTab(0));
                 host.engineTab = engineTab;
-                int situationIndex = tabRow.indexOfChild(host.situationTab);
-                if (situationIndex < 0) situationIndex = tabRow.getChildCount();
-                tabRow.addView(engineTab, situationIndex, new LinearLayout.LayoutParams(
+                // 新顺序中引擎位于最前（索引 0）
+                tabRow.addView(engineTab, 0, new LinearLayout.LayoutParams(
                         0, host.dp(30), 1f));
             } else {
                 host.engineTab.setVisibility(View.VISIBLE);

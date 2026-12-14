@@ -53,8 +53,12 @@ final class GameContentController {
             host.boardView.setAnalysisArrows(Collections.<ChessBoardView.AnalysisArrow>emptyList());
             return;
         }
-        if (host.selectedGameTab == 1 && !host.combinedManualEngineMode) {
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)
+        if (host.selectedGameTab == 0 && !host.combinedManualEngineMode) {
             host.gameContentHost.addView(buildEngineView(), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else if (host.selectedGameTab == 1) {
+            host.gameContentHost.addView(buildCloudView(), new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         } else if (host.selectedGameTab == 2) {
             host.gameContentHost.addView(buildSituationView(), new LinearLayout.LayoutParams(
@@ -375,5 +379,10 @@ final class GameContentController {
         GameReportCalculator.Report report = host.buildGameReport(endgameRound);
         return host.situationPanel.build(host.buildManualNavigationBar(),
                 host.situationPanelData(endgameRound, report), host.situationPanelActions);
+    }
+
+    /** 云库View：查询中国象棋云库(http://www.chessdb.cn/cloudbook_api.html)显示招法列表。 */
+    private View buildCloudView() {
+        return host.cloudLibraryController.buildCloudView();
     }
 }

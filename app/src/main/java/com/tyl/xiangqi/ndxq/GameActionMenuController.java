@@ -75,6 +75,7 @@ final class GameActionMenuController {
             return;
         }
 
+        // 分析模式多一行：第 8 行放“箭头/行棋设置”。
         LinearLayout[] rows = new LinearLayout[host.selfAnalysisMode ? 8 : 7];
         for (int i = 0; i < rows.length; i++) {
             rows[i] = new LinearLayout(host);
@@ -126,16 +127,7 @@ final class GameActionMenuController {
         rows[4].addView(skinBtn, menuActionLp());
         rows[5].addView(modeBtn, menuActionLp());
         rows[5].addView(soundBtn, menuActionLp());
-        Button voiceBtn = menuActionButton("语音走棋", host.voiceInputController::startVoiceMove, dialog);
-        Button ballBtn = menuActionButton(host.voiceInputController.isFloatingBallEnabled()
-                ? "语音悬浮窗:开" : "语音悬浮窗:关", host.voiceInputController::toggleFloatingBall, dialog);
         rows[6].addView(combinedBtn, menuActionLp());
-        rows[6].addView(voiceBtn, menuActionLp());
-        if (host.selfAnalysisMode) {
-            rows[7].addView(ballBtn, menuActionLp());
-        } else {
-            rows[6].addView(ballBtn, menuActionLp());
-        }
         final TextView arrowMode = buildArrowModeButton();
         Button arrowBtn = menuStayButton(arrowMode.getText().toString());
         arrowBtn.setOnClickListener(v -> {
@@ -300,8 +292,8 @@ final class GameActionMenuController {
         final boolean enabling = !host.combinedManualEngineMode;
         Runnable apply = () -> {
             host.combinedManualEngineMode = enabling;
-            if (host.combinedManualEngineMode && host.selectedGameTab == 1) {
-                host.selectedGameTab = 0;
+            if (host.combinedManualEngineMode && host.selectedGameTab == 0) {
+                host.selectedGameTab = 3; // 引擎页并入棋谱页
             }
             host.saveLauncherPreferences();
             if (button != null) {

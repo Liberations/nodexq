@@ -30,15 +30,18 @@ final class AnalysisDisplayController {
     }
 
     void refreshEngineContentText() {
-        boolean engineVisible = host.selectedGameTab == 1
-                || (host.combinedManualEngineMode && host.selectedGameTab == 0);
+        // 新Tab顺序：引擎(0)、云库(1)、局势图(2)、棋谱(3)
+        // 二合一模式下引擎内容并入棋谱页（索引 3），此时也应刷新引擎面板。
+        boolean combinedEnginePane = host.combinedManualEngineMode && host.selectedGameTab == 3;
+        boolean engineVisible = host.selectedGameTab == 0 || combinedEnginePane;
         if (!engineVisible || host.engineContentHost == null) return;
 
+        // 勿在“合并且已冻结”时提前返回：二合一需要 compact 渲染分支。
         // 停止分析后只展示停止瞬间的快照，切页和导航不得改写该内容。
         if (host.analysisDisplayFrozen) {
             List<EngineAnalysisPanel.DepthModule> frozenModules =
                     host.frozenAnalysisExpectedMultiPv > 1 ? host.frozenMultiPvModules : null;
-            if (host.combinedManualEngineMode && host.selectedGameTab == 0) {
+            if (combinedEnginePane) {
                 EngineAnalysisPanel.renderCompact(host, host.engineContentHost,
                         host.frozenCompactEngineContent, frozenModules);
             } else {
@@ -53,7 +56,7 @@ final class AnalysisDisplayController {
                 && (host.analysisMode || !host.lastMultiPvModules.isEmpty())) {
             modules = buildMultiPvModules();
         }
-        if (host.combinedManualEngineMode && host.selectedGameTab == 0) {
+        if (combinedEnginePane) {
             CharSequence compactFallback = host.analysisEntries.isEmpty()
                     ? host.engineContent : buildCompactSinglePvContent();
             EngineAnalysisPanel.renderCompact(host, host.engineContentHost, compactFallback, modules);

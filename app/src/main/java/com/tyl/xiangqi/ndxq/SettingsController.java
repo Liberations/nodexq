@@ -50,17 +50,48 @@ final class SettingsController {
             titleTapCount[0] = 0;
             showHiddenRatingResetDialog();
         });
-        String[] items = new String[]{"日志信息", "皮肤设置", "语音播报设置", "关于应用"};
+        String[] items = new String[]{"日志信息", "皮肤设置", "语音播报设置", "云库设置", "关于应用"};
         new AlertDialog.Builder(host)
                 .setCustomTitle(title)
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) showLogDialog();
                     else if (which == 1) host.showSkinSettingsDialog();
                     else if (which == 2) host.showTtsSettingsDialog();
+                    else if (which == 3) showCloudLibrarySettingsDialog();
                     else showAboutDialog();
                 })
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    void showCloudLibrarySettingsDialog() {
+        LinearLayout panel = new LinearLayout(host);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(host.dp(14), host.dp(8), host.dp(14), host.dp(4));
+
+        CheckBox enabled = new CheckBox(host);
+        enabled.setText("启用云库查询（分析模式下自动查询当前局面招法）");
+        enabled.setTextSize(13);
+        enabled.setChecked(host.cloudLibraryEnabled);
+        panel.addView(enabled, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, host.dp(48)));
+
+        TextView note = new TextView(host);
+        note.setText("关闭后：分析模式的「云库」标签页仍可打开，但不会自动发起网络查询，需手动点击「刷新」。\n数据来源：http://www.chessdb.cn/cloudbook_api.html");
+        note.setTextSize(11);
+        note.setTextColor(Color.rgb(120, 128, 123));
+        note.setLineSpacing(0f, 1.2f);
+        note.setPadding(0, host.dp(8), 0, 0);
+        panel.addView(note, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(host).setTitle("云库设置").setView(panel)
+                .setPositiveButton("保存", (d, w) -> {
+                    host.cloudLibraryEnabled = enabled.isChecked();
+                    host.saveLauncherPreferences();
+                    android.widget.Toast.makeText(host, "云库设置已保存",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("取消", null).show();
     }
 
     private void showHiddenRatingResetDialog() {
